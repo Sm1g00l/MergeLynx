@@ -68,6 +68,113 @@ if ($driver->testConnection()) {
 }
 ```
 
+---
+
+### Services/
+
+Infrastructure services that orchestrate domain operations with external systems.
+
+#### DatasetLoader
+
+Service responsible for loading datasets from databases.
+
+**Responsibilities:**
+- Build SQL queries from dataset definitions
+- Execute queries via database drivers
+- Index results by primary key
+- Return normalized arrays ready for validation
+
+**Features:**
+- Supports custom queries and table names
+- Handles composite primary keys
+- Source/target table differentiation
+- Deterministic output
+
+**Usage:**
+
+```php
+use App\Infrastructure\Services\DatasetLoader;
+use App\Domain\Comparison\DatasetDefinition;
+
+$loader = new DatasetLoader();
+
+$dataset = $loader->load(
+    driver: $databaseDriver,
+    definition: $datasetDefinition,
+    isSource: true
+);
+
+// Returns array indexed by primary key: [1 => [...], 2 => [...]]
+```
+
+---
+
+### Factories/
+
+Factory classes for creating infrastructure components.
+
+#### DriverFactory
+
+Factory for creating database driver instances.
+
+**Responsibilities:**
+- Instantiate appropriate driver based on driver type
+- Inject credentials securely
+- Return configured driver instances
+
+**Supported Drivers:**
+- PostgreSQL
+
+**Usage:**
+
+```php
+use App\Infrastructure\Factories\DriverFactory;
+use App\Domain\Connections\ConnectionConfig;
+
+$config = new ConnectionConfig(/* ... */);
+$credentials = ['username' => 'user', 'password' => 'pass'];
+
+$driver = DriverFactory::create($config, $credentials);
+```
+
+---
+
+### Queue/
+
+Background job implementations for asynchronous processing.
+
+#### RunValidationJob
+
+Background job for asynchronous dataset validation.
+
+**Responsibilities:**
+- Execute validation use case asynchronously
+- Handle failures gracefully with retry logic
+- Ensure idempotent execution (safe to retry)
+
+**Features:**
+- 3 retry attempts with 60-second backoff
+- Idempotent (uses `validationId`)
+- Comprehensive logging
+- No partial state mutations
+
+**Usage:**
+
+```php
+use App\Infrastructure\Queue\RunValidationJob;
+
+RunValidationJob::dispatch(
+    sourceDataset: $sourceData,
+    targetDataset: $targetData,
+    validationId: 'unique-id-001',
+    ruleClasses: [MissingRecordsRule::class]
+);
+```
+
+See [Queue/README.md](Queue/README.md) for detailed documentation.
+
+---
+
 ## Design Principles
 
 1. **Security First**: Read-only, no side-effects

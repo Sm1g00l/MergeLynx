@@ -16,35 +16,41 @@ It defines:
 - Immutable report structures
 - Deterministic output required
 
-## Key Concepts
-
-- **ValidationReport**: Immutable snapshot of validation results
-- **ReportSerializer**: JSON serializer for validation reports
-- **Report Structure**: Consistent, human-readable, machine-friendly format
+---
 
 ## Implemented Components
 
-### ValidationReport (Phase 5.1 — Task 5.1)
+### ValidationReport
 
 Immutable domain model representing a complete validation report.
 
-**Features**:
-- Unique identifier for tracking
-- Source and target dataset definitions
-- Complete comparison results
-- Execution timestamp (ISO 8601)
-- Extensible metadata
-- Status checks (passed/failed)
-- Discrepancy counts
+**Properties:**
+- `id` - Unique identifier for tracking
+- `sourceDataset` - Source dataset definition
+- `targetDataset` - Target dataset definition
+- `result` - ComparisonResult with discrepancies
+- `executedAt` - ISO 8601 timestamp
+- `metadata` - Extensible metadata array
 
-**Usage**:
+**Methods:**
+- `passed(): bool` - Check if validation passed (no discrepancies)
+- `failed(): bool` - Check if validation failed (has discrepancies)
+- `getTotalDiscrepancies(): int` - Count all discrepancies
+- `create()` - Factory method with automatic timestamp
+
+**Features:**
+- Readonly/immutable
+- Deterministic
+- Complete audit trail
+
+**Example:**
 ```php
 $report = ValidationReport::create(
     id: 'validation-123',
     sourceDataset: $sourceDataset,
     targetDataset: $targetDataset,
     result: $comparisonResult,
-    metadata: ['environment' => 'production'],
+    metadata: ['environment' => 'production']
 );
 
 if ($report->failed()) {
@@ -52,98 +58,70 @@ if ($report->failed()) {
 }
 ```
 
-### ReportSerializer (Phase 5.2 — Task 5.2)
+---
 
-Serializes ValidationReport objects to JSON format.
+### ReportSerializer
 
-**Features**:
-- Stable key ordering for determinism
-- Human-readable pretty print mode
-- Compact mode for storage/APIs
-- UTF-8 support (unescaped Unicode)
-- Unescaped slashes for URLs
-- Summary statistics
-- Complete data preservation
+Service for serializing ValidationReport to JSON.
 
-**Output Structure**:
+**Methods:**
+- `toJson(ValidationReport $report, bool $prettyPrint = false): string` - Serialize to JSON
+- `toArray(ValidationReport $report): array` - Convert to array structure
+
+**Features:**
+- Deterministic JSON output (stable key ordering)
+- Pretty printing support
+- Human-readable structure
+- Machine-friendly format
+- Unicode support
+- Proper escaping
+
+**JSON Structure:**
 ```json
 {
   "id": "validation-123",
-  "executed_at": "2026-01-06T12:00:00+00:00",
-  "status": "passed|failed",
+  "executed_at": "2026-01-06T10:30:00Z",
   "metadata": {},
-  "source_dataset": {...},
-  "target_dataset": {...},
-  "results": {
+  "source": {
+    "name": "users",
+    "primary_key": ["id"],
+    "column_mappings": {}
+  },
+  "target": { },
+  "result": {
     "missing_records": {},
     "extra_records": {},
     "mismatched_records": {},
     "aggregate_mismatches": {}
   },
   "summary": {
-    "total_discrepancies": 0,
-    "missing_records": 0,
-    "extra_records": 0,
-    "mismatched_records": 0,
-    "aggregate_mismatches": 0
+    "passed": false,
+    "total_discrepancies": 5,
+    "missing_count": 2,
+    "extra_count": 1,
+    "mismatched_count": 2,
+    "aggregate_mismatches_count": 0
   }
 }
 ```
 
-**Usage**:
-```php
-$serializer = new ReportSerializer();
+---
 
-// Pretty format for humans
-$json = $serializer->toJson($report, prettyPrint: true);
+## Design Principles
 
-// Compact format for APIs
-$json = $serializer->toJson($report, prettyPrint: false);
+1. **Immutability**: Reports are immutable snapshots
+2. **Determinism**: Same input always produces same output
+3. **Audit Trail**: Complete record of validation
+4. **Human + Machine Readable**: Structured for both audiences
 
-// Array format for processing
-$array = $serializer->toArray($report);
-```
-
-## Philosophy
-
-Reports are **write-only immutable snapshots**.
-
-Key principles:
-- No silent transformations
-- No data loss during serialization
-- Deterministic output for identical inputs
-- Self-documenting JSON structure
-- Complete audit trail
+---
 
 ## Testing
 
-All components have comprehensive unit tests:
-- `ValidationReportTest`: 9 tests covering construction, state queries, factory methods
-- `ReportSerializerTest`: 12 tests covering serialization, formatting, edge cases
+All report components are fully tested:
+- `tests/Unit/Domain/Reports/`
 
 Run tests:
 ```bash
 lando php artisan test --filter=Reports
 ```
-
-## Usage Example
-
-See [/Docs/examples/validation-report-usage.php](/Docs/examples/validation-report-usage.php) for a complete executable example demonstrating:
-- Dataset definition
-- Comparison result creation
-- Report generation
-- JSON serialization
-- Status checking
-
-**Note**: Examples are kept outside the Clean Architecture structure in `/Docs/examples` as they are documentation artifacts, not application code.
-
-## Next Steps
-
-Phase 6 will connect these reports to HTTP endpoints:
-- POST /api/v1/validations → Create validation
-- GET /api/v1/validations/{id} → Retrieve report
-
-Phase 7 will add async job processing:
-- Queue validation jobs
-- Store reports in database
-- Background execution
