@@ -84,6 +84,23 @@ class MissingRecordsRuleTest extends TestCase
         $this->assertArrayHasKey(3, $result->missingRecords);
     }
 
+    public function test_does_not_mark_record_missing_when_key_exists_with_different_value(): void
+    {
+        $sourceDataset = [
+            1 => ['id' => 1, 'name' => 'Alice Source'],
+        ];
+
+        $targetDataset = [
+            1 => ['id' => 1, 'name' => 'Alice Target'],
+        ];
+
+        $result = $this->rule->validate($sourceDataset, $targetDataset);
+
+        // MissingRecordsRule is key-based only; value mismatches are other rules' concern.
+        $this->assertFalse($result->hasDiscrepancies());
+        $this->assertEmpty($result->missingRecords);
+    }
+
     public function test_returns_perfect_when_source_is_empty(): void
     {
         $sourceDataset = [];
@@ -149,6 +166,44 @@ class MissingRecordsRuleTest extends TestCase
         // Results should be identical
         $this->assertEquals($result1->missingRecords, $result2->missingRecords);
         $this->assertEquals($result2->missingRecords, $result3->missingRecords);
+    }
+
+    public function test_preserves_sparse_and_composite_like_keys(): void
+    {
+        $sourceDataset = [
+            10 => ['id' => 10, 'name' => 'Ten'],
+            42 => ['id' => 42, 'name' => 'Forty Two'],
+            'tenant-a|1001' => ['id' => 1001, 'tenant' => 'a'],
+        ];
+
+        $targetDataset = [
+            10 => ['id' => 10, 'name' => 'Ten'],
+        ];
+
+        $result = $this->rule->validate($sourceDataset, $targetDataset);
+
+        $this->assertCount(2, $result->missingRecords);
+        $this->assertArrayHasKey(42, $result->missingRecords);
+        $this->assertArrayHasKey('tenant-a|1001', $result->missingRecords);
+    }
+
+    public function test_does_not_mutate_input_datasets(): void
+    {
+        $sourceDataset = [
+            1 => ['id' => 1, 'payload' => ['name' => 'Alice', 'active' => true]],
+            2 => ['id' => 2, 'payload' => ['name' => 'Bob', 'active' => false]],
+        ];
+        $targetDataset = [
+            1 => ['id' => 1, 'payload' => ['name' => 'Alice', 'active' => true]],
+        ];
+
+        $sourceBefore = $sourceDataset;
+        $targetBefore = $targetDataset;
+
+        $this->rule->validate($sourceDataset, $targetDataset);
+
+        $this->assertSame($sourceBefore, $sourceDataset);
+        $this->assertSame($targetBefore, $targetDataset);
     }
 
     public function test_handles_large_datasets(): void
