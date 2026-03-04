@@ -6,6 +6,8 @@ namespace Tests\Unit\Infrastructure\Queue;
 
 use App\Domain\Validation\MissingRecordsRule;
 use App\Infrastructure\Queue\RunValidationJob;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
@@ -105,7 +107,7 @@ final class RunValidationJobTest extends TestCase
     {
         // Arrange
         Log::shouldReceive('info')
-            ->times(4) // 2 executions * 2 logs each
+            ->times(3) // 1st run: started+completed, 2nd run: skipped
             ->andReturnNull();
 
         Log::shouldReceive('error')
@@ -113,7 +115,7 @@ final class RunValidationJobTest extends TestCase
             ->andReturnNull();
 
         Log::shouldReceive('debug')
-            ->twice() // 2 executions
+            ->once() // result stored only once
             ->andReturnNull();
 
         $sourceDataset = [1 => ['id' => 1]];
@@ -139,6 +141,7 @@ final class RunValidationJobTest extends TestCase
 
         // Assert: Both complete successfully with same validation ID
         $this->assertSame($job1->uniqueId(), $job2->uniqueId());
+        $this->assertSame('completed', Cache::get('validation:status:idempotent-test-001'));
     }
 
     public function test_job_throws_exception_for_invalid_rule_class(): void
@@ -335,5 +338,36 @@ final class RunValidationJobTest extends TestCase
         // Act & Assert (should complete without memory issues)
         $job->handle();
         $this->assertTrue(true);
+    }
+
+    public function test_job_implements_should_be_unique_contract(): void
+    {
+        $job = new RunValidationJob(
+            sourceDataset: [],
+            targetDataset: [],
+            validationId: 'unique-contract-test',
+            ruleClasses: [],
+        );
+
+        $this->assertInstanceOf(ShouldBeUnique::class, $job);
+    }
+
+    public function test_job_stores_result_and_status_in_cache(): void
+    {
+        Log::shouldReceive('info')->twice()->andReturnNull();
+        Log::shouldReceive('debug')->once()->andReturnNull();
+        Log::shouldReceive('error')->never()->andReturnNull();
+
+        $job = new RunValidationJob(
+            sourceDataset: [1 => ['id' => 1]],
+            targetDataset: [1 => ['id' => 1]],
+            validationId: 'cache-state-test',
+            ruleClasses: [MissingRecordsRule::class],
+        );
+
+        $job->handle();
+
+        $this->assertSame('completed', Cache::get('validation:status:cache-state-test'));
+        $this->assertIsArray(Cache::get('validation:result:cache-state-test'));
     }
 }

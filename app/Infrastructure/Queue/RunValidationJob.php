@@ -6,11 +6,15 @@ namespace App\Infrastructure\Queue;
 
 use App\Application\UseCases\ValidateDatasetsUseCase;
 use App\Domain\Comparison\ComparisonResult;
+use App\Domain\Validation\ValidationRule;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -34,7 +38,7 @@ use Illuminate\Support\Facades\Log;
  * - It orchestrates use cases but contains no business logic
  * - Validation results can be stored via repositories (future implementation)
  */
-final class RunValidationJob implements ShouldQueue
+final class RunValidationJob implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable;
     use InteractsWithQueue;
@@ -50,6 +54,11 @@ final class RunValidationJob implements ShouldQueue
      * Number of seconds to wait before retrying the job
      */
     public int $backoff = 60;
+
+    /**
+     * Number of seconds the unique job lock should be held.
+     */
+    public int $uniqueFor = 3600;
 
     /**
      * @param array<string|int, mixed> $sourceDataset Source dataset (keyed by primary key)
@@ -73,6 +82,16 @@ final class RunValidationJob implements ShouldQueue
      */
     public function handle(): void
     {
+        if ($this->isAlreadyCompleted()) {
+            Log::info('RunValidationJob skipped (already completed)', [
+                'validation_id' => $this->validationId,
+            ]);
+
+            return;
+        }
+
+        $this->markRunning();
+
         Log::info('RunValidationJob started', [
             'validation_id' => $this->validationId,
             'source_records' => count($this->sourceDataset),
@@ -99,10 +118,11 @@ final class RunValidationJob implements ShouldQueue
                 'aggregate_mismatches' => count($result->aggregateMismatches),
             ]);
 
-            // TODO: Persist result via repository (Phase 5 integration)
-            // For now, result is logged only
             $this->storeResult($result);
+            $this->markCompleted();
         } catch (\Throwable $e) {
+            $this->markFailed($e->getMessage());
+
             Log::error('RunValidationJob failed', [
                 'validation_id' => $this->validationId,
                 'error' => $e->getMessage(),
@@ -121,18 +141,18 @@ final class RunValidationJob implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
+        $this->markFailed($exception->getMessage());
+
         Log::critical('RunValidationJob permanently failed', [
             'validation_id' => $this->validationId,
             'error' => $exception->getMessage(),
         ]);
-
-        // TODO: Mark validation as failed in database (future implementation)
     }
 
     /**
      * Instantiate validation rules from class names
      * 
-     * @return array<\App\Domain\Validation\ValidationRule>
+     * @return array<ValidationRule>
      * @throws \InvalidArgumentException If rule class doesn't exist or isn't a ValidationRule
      */
     private function instantiateRules(): array
@@ -146,7 +166,7 @@ final class RunValidationJob implements ShouldQueue
 
             $rule = new $ruleClass();
 
-            if (!$rule instanceof \App\Domain\Validation\ValidationRule) {
+            if (!$rule instanceof ValidationRule) {
                 throw new \InvalidArgumentException(
                     "Class {$ruleClass} must implement ValidationRule interface"
                 );
@@ -161,22 +181,22 @@ final class RunValidationJob implements ShouldQueue
     /**
      * Store validation result
      * 
-     * Placeholder for result persistence.
-     * Future implementation will use a repository.
-     * 
      * @param ComparisonResult $result
      */
     private function storeResult(ComparisonResult $result): void
     {
-        // TODO: Implement result persistence via ReportRepository
-        // For MVP, results are only logged
+        Cache::add($this->resultKey(), [
+            'validation_id' => $this->validationId,
+            'missing_records' => array_keys($result->missingRecords),
+            'extra_records' => array_keys($result->extraRecords),
+            'mismatched_records' => array_keys($result->mismatchedRecords),
+            'aggregate_mismatches' => array_keys($result->aggregateMismatches),
+            'stored_at' => now()->toIso8601String(),
+        ], now()->addDay());
+
         Log::debug('Validation result (not persisted)', [
             'validation_id' => $this->validationId,
-            'result' => [
-                'missing' => array_keys($result->missingRecords),
-                'extra' => array_keys($result->extraRecords),
-                'mismatched' => array_keys($result->mismatchedRecords),
-            ],
+            'result_cache_key' => $this->resultKey(),
         ]);
     }
 
@@ -188,5 +208,52 @@ final class RunValidationJob implements ShouldQueue
     public function uniqueId(): string
     {
         return $this->validationId;
+    }
+
+    /**
+     * Prevent concurrent processing of the same validation id.
+     *
+     * @return array<int, WithoutOverlapping>
+     */
+    public function middleware(): array
+    {
+        return [
+            (new WithoutOverlapping($this->validationId))
+                ->releaseAfter($this->backoff)
+                ->expireAfter(600),
+        ];
+    }
+
+    private function isAlreadyCompleted(): bool
+    {
+        return Cache::get($this->statusKey()) === 'completed';
+    }
+
+    private function markRunning(): void
+    {
+        Cache::put($this->statusKey(), 'running', now()->addHour());
+    }
+
+    private function markCompleted(): void
+    {
+        Cache::put($this->statusKey(), 'completed', now()->addDay());
+    }
+
+    private function markFailed(string $message): void
+    {
+        Cache::put($this->statusKey(), [
+            'status' => 'failed',
+            'message' => $message,
+        ], now()->addDay());
+    }
+
+    private function statusKey(): string
+    {
+        return "validation:status:{$this->validationId}";
+    }
+
+    private function resultKey(): string
+    {
+        return "validation:result:{$this->validationId}";
     }
 }
